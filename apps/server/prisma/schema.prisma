@@ -1,0 +1,146 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// ── 구역 & 작업자 마스터 ─────────────────────────
+model Zone {
+  id      String   @id @default(cuid())
+  code    String   @unique
+  name    String
+  workers Worker[]
+}
+
+model Worker {
+  id            String        @id @default(cuid())
+  employeeNo    String        @unique
+  name          String
+  department    String
+  defaultZoneId String?
+  defaultZone   Zone?         @relation(fields: [defaultZoneId], references: [id])
+  active        Boolean       @default(true)
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+  scanLogs      ScanLog[]
+  recheckTargets RecheckTarget[]
+}
+
+// ── 작업유형 & 보호구 기준표 (관리자 관리 대상) ───
+model WorkType {
+  id              String            @id @default(cuid())
+  code            String            @unique
+  name            String
+  description     String?
+  active          Boolean           @default(true)
+  ppeRequirements PpeRequirement[]
+  scanLogs        ScanLog[]
+  recheckTargets  RecheckTarget[]
+}
+
+model PpeRequirement {
+  id          String   @id @default(cuid())
+  workTypeId  String
+  workType    WorkType @relation(fields: [workTypeId], references: [id])
+  itemCode    String
+  itemName    String
+  severity    String   @default("critical") // critical | warning
+  description String?
+  version     Int      @default(1)
+  isActive    Boolean  @default(true)
+  updatedBy   String?
+  updatedAt   DateTime @updatedAt
+
+  @@index([workTypeId])
+}
+
+// ── 스캔 세션 (현장 순회 1회 단위) ─────────────────
+model ScanSession {
+  id             String          @id @default(cuid())
+  siteZoneId     String?
+  startedById    String?
+  startedAt      DateTime        @default(now())
+  endedAt        DateTime?
+  status         String          @default("in_progress") // in_progress | completed
+  scanLogs       ScanLog[]
+  recheckTargets RecheckTarget[]
+}
+
+// ── 개별 스캔 로그 ────────────────────────────────
+model ScanLog {
+  id             String      @id @default(cuid())
+  sessionId      String
+  session        ScanSession @relation(fields: [sessionId], references: [id])
+  workerId       String?
+  worker         Worker?     @relation(fields: [workerId], references: [id])
+  workTypeId     String
+  workType       WorkType    @relation(fields: [workTypeId], references: [id])
+  zoneId         String?
+  qrRawPayload   String?
+  imageRef       String?
+  imageExpiresAt DateTime?
+  aiModelUsed    String
+  compliant      Boolean
+  missingItems   String      // JSON string
+  detectedItems  String      // JSON string
+  confidence     String
+  aiRawResponse  String?
+  latencyMs      Int?
+  cacheHit       Boolean     @default(false)
+  scannedAt      DateTime    @default(now())
+
+  @@index([sessionId])
+  @@index([workTypeId])
+}
+
+// ── 재검사 대상자 (세션 종료 시 자동 생성) ─────────
+model RecheckTarget {
+  id            String      @id @default(cuid())
+  sessionId     String
+  session       ScanSession @relation(fields: [sessionId], references: [id])
+  workerId      String?
+  worker        Worker?     @relation(fields: [workerId], references: [id])
+  workTypeId    String
+  workType      WorkType    @relation(fields: [workTypeId], references: [id])
+  lastScanLogId String
+  missingItems  String      // JSON string
+  status        String      @default("pending") // pending | notified | rechecked | resolved
+  createdAt     DateTime    @default(now())
+  resolvedAt    DateTime?
+  resolvedById  String?
+
+  @@index([sessionId])
+  @@index([status])
+}
+
+// ── 관리자 알림함 ────────────────────────────────
+model Notification {
+  id          String   @id @default(cuid())
+  type        String   // violation | recheck_summary | ppe_criteria_updated
+  recipientId String   // adminUser.id 또는 "all"
+  title       String
+  message     String
+  relatedId   String?
+  isRead      Boolean  @default(false)
+  createdAt   DateTime @default(now())
+
+  @@index([recipientId, isRead])
+}
+
+model AdminUser {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  name         String
+  passwordHash String
+  role         String   @default("SAFETY_OFFICER") // SAFETY_OFFICER | ADMIN | SUPER_ADMIN
+  createdAt    DateTime @default(now())
+}
+
+// ── 시스템 설정 (기본 AI 모델 등) ─────────────────
+model SystemSetting {
+  key   String @id
+  value String
+}
